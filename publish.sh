@@ -61,7 +61,7 @@ if [[ "$(jq -r .draft <<< "$release")" == true ]]; then
   fi
   gh api "$tag_ref" --jq '.object | select(.type == "commit") | .sha' |
     grep -Fx "$SOURCE_SHA" > /dev/null
-  gh api --method PATCH "$releases/$release_id" -F draft=false -f make_latest=false |
+  gh api --method PATCH "$releases/$release_id" -F draft=false -f make_latest=false -f "tag_name=$REHEARSAL_TAG" |
     jq -e '.immutable and (.draft | not)' > /dev/null
   echo "Published immutable release $release_id" >&2
 else

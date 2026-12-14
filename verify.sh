@@ -27,6 +27,6 @@ jq -e '.immutable and (.draft | not) and (.assets | length == 3)' <<< "$release"
 } | tee -a "$GITHUB_STEP_SUMMARY"
 
 for file in fixture-linux-amd64 fixture-linux-arm64; do
-  gh attestation verify "$file" --repo "$GH_REPO" --signer-repo "$GH_REPO"     --signer-workflow "$GH_REPO/.github/workflows/rehearsal.yml"     --source-ref refs/heads/main --source-digest "$SOURCE_SHA"     --predicate-type https://slsa.dev/provenance/v1 --deny-self-hosted-runners
+  gh attestation verify "$file" --repo "$GH_REPO"     --signer-workflow "$GH_REPO/.github/workflows/rehearsal.yml"     --source-ref refs/heads/main --source-digest "$SOURCE_SHA"     --predicate-type https://slsa.dev/provenance/v1 --deny-self-hosted-runners
 done
 echo 'Both build attestations verified (SLSA provenance v1).' >> "$GITHUB_STEP_SUMMARY"
