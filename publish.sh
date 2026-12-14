@@ -10,20 +10,25 @@ expected_assets="$(sha256sum "${files[@]}" | jq -Rsc '
 
 releases="repos/$GH_REPO/releases"
 tag_ref="repos/$GH_REPO/git/ref/tags/$REHEARSAL_TAG"
-release="$(gh api --paginate --slurp "$releases?per_page=100" |
-  jq -c --arg tag "$REHEARSAL_TAG" 'add | map(select(.tag_name == $tag)) |
-    if length > 1 then error("duplicate releases") else .[0] end')"
-
-if [[ "$release" == null ]]; then
-  gh release create "$REHEARSAL_TAG" --draft --prerelease --latest=false     --target "$SOURCE_SHA" --title 'Synthetic immutable release rehearsal'     --notes 'GitHub release rehearsal using a synthetic Go fixture.' >&2
-fi
-
-if [[ "$release" == null || "$(jq -r .draft <<< "$release")" == true ]]; then
+if [[ -n "${RESUME_RELEASE_ID:-}" ]]; then
+  [[ "$RESUME_RELEASE_ID" =~ ^[0-9]+$ ]]
+  release="$(gh api "$releases/$RESUME_RELEASE_ID")"
+else
+  release="$(gh api --paginate --slurp "$releases?per_page=100" |
+    jq -c --arg tag "$REHEARSAL_TAG" 'add | map(select(.tag_name == $tag)) |
+      if length > 1 then error("duplicate releases") else .[0] end')"
   if [[ "$release" == null ]]; then
-    release="$(gh api --paginate --slurp "$releases?per_page=100" |
-      jq -ce --arg tag "$REHEARSAL_TAG" 'add | map(select(.tag_name == $tag)) |
-        if length == 1 then .[0] else error("expected one draft") end')"
+    release="$(gh api --method POST "$releases" \
+      -f "tag_name=$REHEARSAL_TAG" -f "target_commitish=$SOURCE_SHA" \
+      -f 'name=Synthetic immutable release rehearsal' \
+      -f 'body=GitHub release rehearsal using a synthetic Go fixture.' \
+      -F draft=true -F prerelease=true -f make_latest=false)"
   fi
+fi
+release_id="$(jq -er --arg tag "$REHEARSAL_TAG" 'select(.tag_name == $tag) | .id' <<< "$release")"
+
+if [[ "$(jq -r .draft <<< "$release")" == true ]]; then
+  echo "Preparing draft release $release_id" >&2
   jq -e --arg sha "$SOURCE_SHA" '.draft and .prerelease and .target_commitish == $sha'     <<< "$release" > /dev/null
   jq -e --argjson expected "$expected_assets" '
     all(.assets[]; . as $asset |
@@ -32,11 +37,19 @@ if [[ "$release" == null || "$(jq -r .draft <<< "$release")" == true ]]; then
   ' <<< "$release" > /dev/null
   for file in "${files[@]}"; do
     if ! jq -e --arg name "$file" 'any(.assets[]; .name == $name)' <<< "$release" > /dev/null; then
-      gh release upload "$REHEARSAL_TAG" "$file" >&2
+      curl --fail-with-body --silent --show-error \
+        --header "Authorization: Bearer $GH_TOKEN" \
+        --header 'Content-Type: application/octet-stream' \
+        --data-binary "@$file" \
+        "https://uploads.github.com/repos/$GH_REPO/releases/$release_id/assets?name=$file" |
+        jq -e --arg name "$file" --argjson expected "$expected_assets" '
+          .state == "uploaded" and .name == $name and
+          (.digest as $digest | any($expected[]; .name == $name and .digest == $digest))
+        ' > /dev/null
+      echo "Uploaded and checked $file" >&2
     fi
   done
 
-  release_id="$(jq -r .id <<< "$release")"
   release="$(gh api "$releases/$release_id")"
   jq -e --argjson expected "$expected_assets" '
     .draft and (([.assets[] | {name,digest}] | sort_by(.name)) == $expected)
@@ -48,12 +61,14 @@ if [[ "$release" == null || "$(jq -r .draft <<< "$release")" == true ]]; then
   fi
   gh api "$tag_ref" --jq '.object | select(.type == "commit") | .sha' |
     grep -Fx "$SOURCE_SHA" > /dev/null
-  gh release edit "$REHEARSAL_TAG" --draft=false --latest=false --verify-tag >&2
+  gh api --method PATCH "$releases/$release_id" -F draft=false -f make_latest=false |
+    jq -e '.immutable and (.draft | not)' > /dev/null
+  echo "Published immutable release $release_id" >&2
 else
   echo 'Verifying existing published release' >&2
 fi
 
-release="$(gh api "$releases/tags/$REHEARSAL_TAG")"
+release="$(gh api "$releases/$release_id")"
 tag="$(gh api "$tag_ref")"
 jq -e --arg sha "$SOURCE_SHA" '.object.type == "commit" and .object.sha == $sha'   <<< "$tag" > /dev/null
 jq -ce --arg sha "$SOURCE_SHA" --argjson expected "$expected_assets" '

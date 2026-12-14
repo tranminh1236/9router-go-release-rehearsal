@@ -1,6 +1,11 @@
 name: Immutable release rehearsal
 on:
   workflow_dispatch:
+    inputs:
+      release_id:
+        description: Existing release ID to resume (optional)
+        type: string
+        required: false
 
 permissions: {}
 concurrency:
@@ -57,9 +62,10 @@ jobs:
       - name: Publish and repeat on the same inputs
         env:
           GH_TOKEN: ${{ github.token }}
+          RESUME_RELEASE_ID: ${{ inputs.release_id }}
         run: |
           bash publish.sh > first.json
-          bash publish.sh > repeat.json
+          RESUME_RELEASE_ID="$(jq -er .id first.json)" bash publish.sh > repeat.json
           diff -u first.json repeat.json
           {
             echo '### Release identity unchanged after publisher rerun'
